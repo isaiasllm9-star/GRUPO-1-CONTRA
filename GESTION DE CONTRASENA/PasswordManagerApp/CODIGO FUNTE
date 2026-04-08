@@ -1,0 +1,496 @@
+ Capa de Base de Datos (Database/)
+Database/AppDbContext.cs
+
+csharp
+using Microsoft.EntityFrameworkCore;
+using PasswordManagerApp.Models;
+namespace PasswordManagerApp.Database
+{
+    public class AppDbContext : DbContext
+    {
+        public DbSet<Credential> Credentials { get; set; }
+        public DbSet<Category> Categories { get; set; }
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            optionsBuilder.UseSqlite("Data Source=passwords.db");
+        }
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            // Seed initial categories
+            modelBuilder.Entity<Category>().HasData(
+                new Category { Id = 1, Name = "Trabajo" },
+                new Category { Id = 2, Name = "Redes Sociales" },
+                new Category { Id = 3, Name = "Bancos" },
+                new Category { Id = 4, Name = "Streaming" },
+                new Category { Id = 5, Name = "Otros" }
+            );
+            // One-to-many relationship
+            modelBuilder.Entity<Credential>()
+                .HasOne(c => c.Category)
+                .WithMany(cat => cat.Credentials)
+                .HasForeignKey(c => c.CategoryId);
+        }
+    }
+}
+
+using Microsoft.EntityFrameworkCore;
+using PasswordManagerApp.Models;
+namespace PasswordManagerApp.Database
+{
+    public class AppDbContext : DbContext
+    {
+        public DbSet<Credential> Credentials { get; set; }
+        public DbSet<Category> Categories { get; set; }
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+        {
+            optionsBuilder.UseSqlite("Data Source=passwords.db");
+        }
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            // Seed initial categories
+            modelBuilder.Entity<Category>().HasData(
+                new Category { Id = 1, Name = "Trabajo" },
+                new Category { Id = 2, Name = "Redes Sociales" },
+                new Category { Id = 3, Name = "Bancos" },
+                new Category { Id = 4, Name = "Streaming" },
+                new Category { Id = 5, Name = "Otros" }
+            );
+            // One-to-many relationship
+            modelBuilder.Entity<Credential>()
+                .HasOne(c => c.Category)
+                .WithMany(cat => cat.Credentials)
+                .HasForeignKey(c => c.CategoryId);
+        }
+    }
+}
+3. Capa de Modelos (Models/)
+Models/Category.cs
+
+csharp
+using System.ComponentModel.DataAnnotations;
+namespace PasswordManagerApp.Models
+{
+    public class Category
+    {
+        [Key]
+        public int Id { get; set; }
+        [Required]
+        [StringLength(50)]
+        public string Name { get; set; } = string.Empty;
+        public ICollection<Credential> Credentials { get; set; } = new List<Credential>();
+    }
+}
+Models/Credential.cs
+
+csharp
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+namespace PasswordManagerApp.Models
+{
+    public class Credential
+    {
+        [Key]
+        public int Id { get; set; }
+        [Required]
+        [StringLength(100)]
+        public string SiteName { get; set; } = string.Empty;
+        [Required]
+        [StringLength(100)]
+        public string Username { get; set; } = string.Empty;
+        [Required]
+        public string EncryptedPassword { get; set; } = string.Empty;
+        public string? Notes { get; set; }
+        [Required]
+        public int CategoryId { get; set; }
+        [ForeignKey("CategoryId")]
+        public Category Category { get; set; } = null!;
+        
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+    }
+}
+4. Capa de Repositorios (Repositories/)
+Repositories/CategoryRepository.cs
+
+csharp
+using PasswordManagerApp.Database;
+using PasswordManagerApp.Models;
+namespace PasswordManagerApp.Repositories
+{
+    public class CategoryRepository
+    {
+        private readonly AppDbContext _db;
+        public CategoryRepository(AppDbContext db)
+        {
+            _db = db;
+        }
+        public List<Category> GetAll()
+        {
+            return _db.Categories.ToList();
+        }
+        public Category? GetById(int id)
+        {
+            return _db.Categories.Find(id);
+        }
+    }
+}
+Repositories/CredentialRepository.cs
+
+csharp
+using Microsoft.EntityFrameworkCore;
+using PasswordManagerApp.Database;
+using PasswordManagerApp.Models;
+namespace PasswordManagerApp.Repositories
+{
+    public class CredentialRepository
+    {
+        private readonly AppDbContext _db;
+        public CredentialRepository(AppDbContext db)
+        {
+            _db = db;
+        }
+        public List<Credential> GetAllWithCategories()
+        {
+            return _db.Credentials.Include(c => c.Category).ToList();
+        }
+        public Credential? GetById(int id)
+        {
+            return _db.Credentials.Include(c => c.Category).FirstOrDefault(c => c.Id == id);
+        }
+        public void Add(Credential credential)
+        {
+            _db.Credentials.Add(credential);
+            _db.SaveChanges();
+        }
+        public List<Credential> SearchBySiteName(string siteName)
+        {
+            return _db.Credentials
+                .Include(c => c.Category)
+                .Where(c => c.SiteName.ToLower().Contains(siteName.ToLower()))
+                .ToList();
+        }
+        public void Update(Credential credential)
+        {
+            _db.Credentials.Update(credential);
+            _db.SaveChanges();
+        }
+        public void Delete(int id)
+        {
+            var cred = _db.Credentials.Find(id);
+            if (cred != null)
+            {
+                _db.Credentials.Remove(cred);
+                _db.SaveChanges();
+            }
+        }
+        public int GetTotalCount()
+        {
+            return _db.Credentials.Count();
+        }
+        public Dictionary<string, int> GetCountByCategory()
+        {
+            return _db.Credentials
+                .Include(c => c.Category)
+                .GroupBy(c => c.Category.Name)
+                .ToDictionary(g => g.Key, g => g.Count());
+        }
+    }
+}
+5. Capa de Servicios (Services/)
+Services/EncryptionService.cs
+
+csharp
+using System.Security.Cryptography;
+using System.Text;
+namespace PasswordManagerApp.Services
+{
+    public static class EncryptionService
+    {
+        // In a real application, this key should be derived from a master password
+        private static readonly byte[] Key = Encoding.UTF8.GetBytes("dfg890sdfg7890sdfg7890sdfg789012"); // 32 bytes for AES-256
+        private static readonly byte[] IV = Encoding.UTF8.GetBytes("1234567890123456"); // 16 bytes for AES block size
+        public static string Encrypt(string plainText)
+        {
+            using (Aes aesAlg = Aes.Create())
+            {
+                aesAlg.Key = Key;
+                aesAlg.IV = IV;
+                ICryptoTransform encryptor = aesAlg.CreateEncryptor(aesAlg.Key, aesAlg.IV);
+                using (MemoryStream msEncrypt = new MemoryStream())
+                {
+                    using (CryptoStream csEncrypt = new CryptoStream(msEncrypt, encryptor, CryptoStreamMode.Write))
+                    {
+                        using (StreamWriter swEncrypt = new StreamWriter(csEncrypt))
+                        {
+                            swEncrypt.Write(plainText);
+                        }
+                        return Convert.ToBase64String(msEncrypt.ToArray());
+                    }
+                }
+            }
+        }
+        public static string Decrypt(string cipherText)
+        {
+            try 
+            {
+                byte[] fullCipher = Convert.FromBase64String(cipherText);
+                using (Aes aesAlg = Aes.Create())
+                {
+                    aesAlg.Key = Key;
+                    aesAlg.IV = IV;
+                    ICryptoTransform decryptor = aesAlg.CreateDecryptor(aesAlg.Key, aesAlg.IV);
+                    using (MemoryStream msDecrypt = new MemoryStream(fullCipher))
+                    {
+                        using (CryptoStream csDecrypt = new CryptoStream(msDecrypt, decryptor, CryptoStreamMode.Read))
+                        {
+                            using (StreamReader srDecrypt = new StreamReader(csDecrypt))
+                            {
+                                return srDecrypt.ReadToEnd();
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                return "[Error al desencriptar]";
+            }
+        }
+    }
+}
+6. Capa de Interfaces/Pantallas (Screens/)
+Screens/MenuHandler.cs
+
+csharp
+using Spectre.Console;
+using PasswordManagerApp.Models;
+using PasswordManagerApp.Services;
+using PasswordManagerApp.Repositories;
+namespace PasswordManagerApp.Screens
+{
+    public static class MenuHandler
+    {
+        public static void ShowMainMenu(CredentialRepository credRepo, CategoryRepository catRepo)
+        {
+            while (true)
+            {
+                Console.Clear();
+                AnsiConsole.Write(
+                    new FigletText("PassGuard")
+                        .LeftJustified()
+                        .Color(Color.Cyan1));
+                AnsiConsole.Write(new Panel("[italic]Gestor de Contraseñas Seguro - Arquitectura en Capas[/]").BorderColor(Color.Green));
+                var choice = AnsiConsole.Prompt(
+                    new SelectionPrompt<string>()
+                        .Title("[yellow]¿Qué deseas hacer?[/]")
+                        .PageSize(10)
+                        .AddChoices(new[] {
+                            "1. Ver Credenciales",
+                            "2. Agregar Nueva Credencial",
+                            "3. Buscar por Sitio",
+                            "4. Editar Credencial",
+                            "5. Eliminar Credencial",
+                            "6. Estadísticas",
+                            "7. Salir"
+                        }));
+                switch (choice)
+                {
+                    case "1. Ver Credenciales":
+                        CredentialManager.ListCredentials(credRepo);
+                        break;
+                    case "2. Agregar Nueva Credencial":
+                        CredentialManager.AddCredential(credRepo, catRepo);
+                        break;
+                    case "3. Buscar por Sitio":
+                        CredentialManager.SearchCredential(credRepo);
+                        break;
+                    case "4. Editar Credencial":
+                        CredentialManager.EditCredential(credRepo);
+                        break;
+                    case "5. Eliminar Credencial":
+                        CredentialManager.DeleteCredential(credRepo);
+                        break;
+                    case "6. Estadísticas":
+                        CredentialManager.ShowStats(credRepo);
+                        break;
+                    case "7. Salir":
+                        return;
+                }
+            }
+        }
+    }
+}
+Screens/CredentialManager.cs
+
+csharp
+using Spectre.Console;
+using PasswordManagerApp.Models;
+using PasswordManagerApp.Services;
+using PasswordManagerApp.Repositories;
+namespace PasswordManagerApp.Screens
+{
+    public static class CredentialManager
+    {
+        public static void ListCredentials(CredentialRepository credRepo)
+        {
+            var credentials = credRepo.GetAllWithCategories();
+            if (!credentials.Any())
+            {
+                AnsiConsole.MarkupLine("[yellow]No hay credenciales guardadas.[/]");
+                AnsiConsole.MarkupLine("[grey]Presiona cualquier tecla para continuar...[/]");
+                Console.ReadKey();
+                return;
+            }
+            var table = new Table();
+            table.Border(TableBorder.Rounded);
+            table.AddColumn("[cyan]ID[/]");
+            table.AddColumn("[cyan]Sitio[/]");
+            table.AddColumn("[cyan]Usuario[/]");
+            table.AddColumn("[cyan]Categoría[/]");
+            table.AddColumn("[cyan]Contraseña (Enc)[/]");
+            foreach (var cred in credentials)
+            {
+                table.AddRow(
+                    cred.Id.ToString(),
+                    cred.SiteName,
+                    cred.Username,
+                    cred.Category.Name,
+                    "[grey]********[/]"
+                );
+            }
+            AnsiConsole.Write(table);
+            if (AnsiConsole.Confirm("¿Deseas ver una contraseña desencriptada?"))
+            {
+                var id = AnsiConsole.Ask<int>("[yellow]Ingresa el ID de la credencial:[/]");
+                var cred = credRepo.GetById(id);
+                if (cred != null)
+                {
+                    string decrypted = EncryptionService.Decrypt(cred.EncryptedPassword);
+                    AnsiConsole.MarkupLine($"[green]Contraseña para {cred.SiteName}:[/] [bold yellow]{decrypted}[/]");
+                }
+                else
+                {
+                    AnsiConsole.MarkupLine("[red]Credencial no encontrada.[/]");
+                }
+            }
+            AnsiConsole.MarkupLine("[grey]Presiona cualquier tecla para continuar...[/]");
+            Console.ReadKey();
+        }
+        public static void AddCredential(CredentialRepository credRepo, CategoryRepository catRepo)
+        {
+            AnsiConsole.Write(new Rule("[yellow]Nueva Credencial[/]").LeftJustified());
+            var site = AnsiConsole.Ask<string>("Nombre del Sitio:");
+            var user = AnsiConsole.Ask<string>("Nombre de Usuario:");
+            var pass = AnsiConsole.Prompt(
+                new TextPrompt<string>("Contraseña:")
+                    .PromptStyle("red")
+                    .Secret());
+            var categories = catRepo.GetAll();
+            var categoryChoice = AnsiConsole.Prompt(
+                new SelectionPrompt<Category>()
+                    .Title("Selecciona una Categoría:")
+                    .UseConverter(c => c.Name)
+                    .AddChoices(categories));
+            var notes = AnsiConsole.Ask<string>("[grey]Notas (opcional):[/]", "");
+            var newCred = new Credential
+            {
+                SiteName = site,
+                Username = user,
+                EncryptedPassword = EncryptionService.Encrypt(pass),
+                CategoryId = categoryChoice.Id,
+                Notes = notes
+            };
+            credRepo.Add(newCred);
+            AnsiConsole.MarkupLine("[green]✔ Credencial guardada correctamente![/]");
+            Thread.Sleep(1500);
+        }
+        public static void SearchCredential(CredentialRepository credRepo)
+        {
+            var searchTerm = AnsiConsole.Ask<string>("Ingresa el nombre del sitio a buscar:");
+            var results = credRepo.SearchBySiteName(searchTerm);
+            if (!results.Any())
+            {
+                AnsiConsole.MarkupLine("[red]No se encontraron resultados.[/]");
+            }
+            else
+            {
+                var table = new Table().Border(TableBorder.Rounded);
+                table.AddColumn("[cyan]ID[/]");
+                table.AddColumn("[cyan]Sitio[/]");
+                table.AddColumn("[cyan]Usuario[/]");
+                table.AddColumn("[cyan]Categoría[/]");
+                
+                foreach (var r in results) 
+                {
+                    table.AddRow(
+                        r.Id.ToString(), 
+                        r.SiteName, 
+                        r.Username,
+                        r.Category?.Name ?? "[grey]N/A[/]"
+                    );
+                }
+                AnsiConsole.Write(table);
+            }
+            
+            AnsiConsole.MarkupLine("[grey]Presiona cualquier tecla para continuar...[/]");
+            Console.ReadKey();
+        }
+        public static void EditCredential(CredentialRepository credRepo)
+        {
+            var id = AnsiConsole.Ask<int>("ID de la credencial a editar:");
+            var cred = credRepo.GetById(id);
+            if (cred == null)
+            {
+                AnsiConsole.MarkupLine("[red]No encontrada.[/]");
+                return;
+            }
+            cred.SiteName = AnsiConsole.Ask<string>($"Sitio ({cred.SiteName}):", cred.SiteName);
+            cred.Username = AnsiConsole.Ask<string>($"Usuario ({cred.Username}):", cred.Username);
+            
+            if (AnsiConsole.Confirm("¿Deseas cambiar la contraseña?"))
+            {
+                var newPass = AnsiConsole.Prompt(
+                    new TextPrompt<string>("Nueva Contraseña:")
+                        .Secret());
+                cred.EncryptedPassword = EncryptionService.Encrypt(newPass);
+            }
+            credRepo.Update(cred);
+            AnsiConsole.MarkupLine("[green]✔ Actualizada.[/]");
+            Thread.Sleep(1000);
+        }
+        public static void DeleteCredential(CredentialRepository credRepo)
+        {
+            var id = AnsiConsole.Ask<int>("ID de la credencial a eliminar:");
+            var cred = credRepo.GetById(id);
+            if (cred != null)
+            {
+                if (AnsiConsole.Confirm($"[red]¿Estás seguro de eliminar la credencial de {cred.SiteName}?[/]"))
+                {
+                    credRepo.Delete(id);
+                    AnsiConsole.MarkupLine("[green]Eliminada.[/]");
+                }
+            }
+            else
+            {
+                AnsiConsole.MarkupLine("[red]No encontrada.[/]");
+            }
+            Thread.Sleep(1000);
+        }
+        public static void ShowStats(CredentialRepository credRepo)
+        {
+            var total = credRepo.GetTotalCount();
+            var byCategory = credRepo.GetCountByCategory();
+            var chart = new BreakdownChart()
+                .FullSize()
+                .AddItem("Total", total, Color.Cyan1);
+            foreach (var cat in byCategory)
+            {
+                chart.AddItem(cat.Key, cat.Value, Color.Yellow);
+            }
+            AnsiConsole.Write(new Panel(chart).Header("Estadísticas de Credenciales"));
+            
+            AnsiConsole.MarkupLine("[grey]Presiona cualquier tecla para continuar...[/]");
+            Console.ReadKey();
+        }
+    }
+}
+
